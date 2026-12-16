@@ -1,0 +1,1 @@
+#define GP_DOCKPAGER_VERSION @"1.8.2"
