@@ -1,0 +1,10 @@
+Package: com.gusing.dockpager
+Name: Dock多页
+Version: 1.8.2
+Architecture: iphoneos-arm
+Description: Dock 多页，滑动翻页，可自定义 Dock 一页 4 / 5 / 6 个 App，可调图标大小。
+Maintainer: G-Using
+Author: G-Using
+Section: G-Using-Tweaks
+Depends: mobilesubstrate | ellekit, preferenceloader
+Icon: https://g-using.github.io/repo/icons/com.gusing.dockpager.png
