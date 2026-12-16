@@ -22,7 +22,7 @@ jobs:
         run: |
           set -euxo pipefail
           export THEOS="$HOME/theos" THEOS_PACKAGE_SCHEME=rootless NO_BUMP=1
-          sh ./build.sh roothide
+          sh ./build.sh rootless roothide
           DEB=$(ls packages/*_iphoneos-arm64e.deb | head -1)
           dpkg-deb -I "$DEB"
           dpkg-deb -c "$DEB"
