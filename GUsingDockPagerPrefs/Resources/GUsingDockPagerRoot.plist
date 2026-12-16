@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>关掉之后 Dock 立刻恢复系统原生样子（插件不再接管），设置会保留，重新打开即恢复。</string>
+			<key>label</key>
+			<string>基本设置</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.gusing.dockpager</string>
+			<key>key</key>
+			<string>enabled</string>
+			<key>label</key>
+			<string>启用插件</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>勾上就进 Dock，关掉就回桌面。Dock 里用的是系统自己的图标，长按菜单、文件夹、其它插件都正常。</string>
+			<key>label</key>
+			<string>Dock</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>GUsingDockPagerDockCountController</string>
+			<key>isController</key>
+			<true/>
+			<key>label</key>
+			<string>Dock 显示个数</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.gusing.dockpager</string>
+			<key>key</key>
+			<string>paging</string>
+			<key>label</key>
+			<string>Dock 左右滑动翻页</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>关于我们</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>Dock多页</string>
+</dict>
+</plist>
