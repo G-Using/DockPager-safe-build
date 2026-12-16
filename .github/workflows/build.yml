@@ -1,43 +1,49 @@
 name: DockPager Roothide arm64e build
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 permissions:
   contents: read
-  actions: read
 jobs:
   build:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
-      - name: Install Theos and tools
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '15.4'
+      - name: Install Theos and package tools
         run: |
-          brew install ldid dpkg
-          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
+          brew install ldid dpkg xz
+          git clone --recursive https://github.com/roothide/theos.git "$HOME/theos"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
           echo "$HOME/theos/bin" >> "$GITHUB_PATH"
-          git clone https://github.com/theos/sdks.git "$HOME/theos/sdks"
-      - name: Build and verify native arm64e roothide package
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git "$RUNNER_TEMP/sdks"
+          git -C "$RUNNER_TEMP/sdks" sparse-checkout set iPhoneOS16.5.sdk
+          mkdir -p "$HOME/theos/sdks"
+          cp -R "$RUNNER_TEMP/sdks/iPhoneOS16.5.sdk" "$HOME/theos/sdks/"
+      - name: Build authentic arm64e RootHide package
         run: |
-          set -euxo pipefail
-          export THEOS="$HOME/theos" THEOS_PACKAGE_SCHEME=rootless NO_BUMP=1
+          set -euo pipefail
+          export THEOS="$HOME/theos" THEOS_PACKAGE_SCHEME=rootless NO_BUMP=1 THEOS_PLATFORM_DEB_COMPRESSION_TYPE=gzip
+          sed -i '' 's/^Version:.*/Version: 1.8.2/' control
+          printf '#define GP_DOCKPAGER_VERSION @"1.8.2"\n' > Sources/GUsingDockPagerVersion.h
           sh ./build.sh rootless roothide
           DEB=$(ls packages/*_iphoneos-arm64e.deb | head -1)
+          test -n "$DEB"
           dpkg-deb -I "$DEB"
           dpkg-deb -c "$DEB"
           dpkg-deb -f "$DEB" Package Version Architecture Depends Installed-Size
-          mkdir -p verify/unpack
+          mkdir -p verify/unpack verify/out
           dpkg-deb -x "$DEB" verify/unpack
           BIN=verify/unpack/Library/MobileSubstrate/DynamicLibraries/GUsingDockPager.dylib
           test -f "$BIN"
           xcrun lipo -info "$BIN"
           xcrun lipo -verify_arch arm64e "$BIN"
           if strings "$BIN" | grep -E 'becomeFirstResponder|resignFirstResponder|canBecomeFirstResponder'; then exit 1; fi
-          shasum -a 256 "$DEB" "$BIN" | tee verify/SHA256.txt
-          cp "$DEB" "$BIN" verify/
+          shasum -a 256 "$DEB" "$BIN" | tee verify/out/SHA256.txt
+          cp "$DEB" "$BIN" verify/out/
       - uses: actions/upload-artifact@v4
         with:
-          name: DockPager-roothide-arm64e
-          path: verify/*
+          name: DockPager-1.8.2-roothide-arm64e
+          path: verify/out/*
           if-no-files-found: error
