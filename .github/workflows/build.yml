@@ -40,7 +40,7 @@ jobs:
           BIN=verify/unpack/Library/MobileSubstrate/DynamicLibraries/GUsingDockPager.dylib
           test -f "$BIN"
           xcrun lipo -info "$BIN"
-          xcrun lipo -verify_arch arm64e "$BIN"
+          xcrun lipo "$BIN" -verify_arch arm64e
           if strings "$BIN" | grep -E 'becomeFirstResponder|resignFirstResponder|canBecomeFirstResponder'; then exit 1; fi
           shasum -a 256 "$DEB" "$BIN" | tee verify/out/SHA256.txt
           cp "$DEB" "$BIN" verify/out/
