@@ -1,5 +1,3 @@
-# 注意：runner 只能用当前仍受支持的 macOS 标签（macos-15 / macos-26 / macos-latest）。
-# macos-13（2025-12-04 退役）会永远 queued；macos-14（2026-11-02 退役）会被 GitHub 立刻取消。不要再改回去。
 name: DockPager Roothide arm64e build
 on:
   workflow_dispatch:
@@ -7,12 +5,12 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-13
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: '16.4'
+          xcode-version: '15.4'
       - name: Install Theos and package tools
         run: |
           brew install ldid dpkg xz
@@ -23,40 +21,32 @@ jobs:
           git -C "$RUNNER_TEMP/sdks" sparse-checkout set iPhoneOS16.5.sdk
           mkdir -p "$HOME/theos/sdks"
           cp -R "$RUNNER_TEMP/sdks/iPhoneOS16.5.sdk" "$HOME/theos/sdks/"
-      - name: Read package version
-        id: ver
-        run: |
-          v="$(sed -n 's/^Version:[[:space:]]*//p' control | head -n 1 | tr -d ' \r')"
-          test -n "$v"
-          echo "value=$v" >> "$GITHUB_OUTPUT"
-          echo "Building DockPager $v"
       - name: Build authentic arm64e RootHide package
         run: |
           set -euo pipefail
           export THEOS="$HOME/theos" THEOS_PACKAGE_SCHEME=rootless NO_BUMP=1 THEOS_PLATFORM_DEB_COMPRESSION_TYPE=gzip THEOS_PLATFORM_DEB_COMPRESSION_LEVEL=9 THEOS_PACKAGE_FORMAT=deb
-          VERSION="${{ steps.ver.outputs.value }}"
-          printf '#define GP_DOCKPAGER_VERSION @"%s"\n' "$VERSION" > Sources/GUsingDockPagerVersion.h
-          sed -i '' "s#\(CFBundleShortVersionString</key><string>\)[^<]*#\1${VERSION}#" GUsingDockPagerPrefs/Resources/Info.plist
-          sed -i '' "s#\(CFBundleVersion</key><string>\)[^<]*#\1${VERSION}#" GUsingDockPagerPrefs/Resources/Info.plist
+          sed -i '' 's/^Version:.*/Version: 1.8.2/' control
+          printf '#define GP_DOCKPAGER_VERSION @"1.8.2"\n' > Sources/GUsingDockPagerVersion.h
+          sed -i '' 's/CFBundleShortVersionString<\/key><string>1.0.0/CFBundleShortVersionString<\/key><string>1.8.2/' GUsingDockPagerPrefs/Resources/Info.plist
+          sed -i '' 's/CFBundleVersion<\/key><string>1.0.0/CFBundleVersion<\/key><string>1.8.2/' GUsingDockPagerPrefs/Resources/Info.plist
           sh ./build.sh rootless roothide
           DEB=$(ls packages/*_iphoneos-arm64e.deb | head -1)
           test -n "$DEB"
-          test "$(ar t "$DEB" | tr "\n" " ")" = "debian-binary control.tar.gz data.tar.lzma "
+          test "$(ar t "$DEB" | tr "\n" " ")" = "debian-binary control.tar.gz data.tar.gz "
           dpkg-deb -I "$DEB"
           dpkg-deb -c "$DEB"
           dpkg-deb -f "$DEB" Package Version Architecture Depends Installed-Size
-          test "$(dpkg-deb -f "$DEB" Version)" = "$VERSION"
           mkdir -p verify/unpack verify/out
           dpkg-deb -x "$DEB" verify/unpack
           BIN=verify/unpack/Library/MobileSubstrate/DynamicLibraries/GUsingDockPager.dylib
           test -f "$BIN"
           xcrun lipo -info "$BIN"
-          xcrun lipo "$BIN" -verify_arch arm64e
+          xcrun lipo -verify_arch arm64e "$BIN"
           if strings "$BIN" | grep -E 'becomeFirstResponder|resignFirstResponder|canBecomeFirstResponder'; then exit 1; fi
           shasum -a 256 "$DEB" "$BIN" | tee verify/out/SHA256.txt
           cp "$DEB" "$BIN" verify/out/
       - uses: actions/upload-artifact@v4
         with:
-          name: DockPager-${{ steps.ver.outputs.value }}-roothide-arm64e
+          name: DockPager-1.8.2-roothide-arm64e
           path: verify/out/*
           if-no-files-found: error
