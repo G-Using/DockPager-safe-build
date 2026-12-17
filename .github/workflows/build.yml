@@ -5,12 +5,12 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-13
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: '16.4'
+          xcode-version: '15.4'
       - name: Install Theos and package tools
         run: |
           brew install ldid dpkg xz
@@ -24,7 +24,7 @@ jobs:
       - name: Build authentic arm64e RootHide package
         run: |
           set -euo pipefail
-          export THEOS="$HOME/theos" THEOS_PACKAGE_SCHEME=rootless NO_BUMP=1 THEOS_PLATFORM_DEB_COMPRESSION_TYPE=gzip
+          export THEOS="$HOME/theos" THEOS_PACKAGE_SCHEME=rootless NO_BUMP=1 THEOS_PLATFORM_DEB_COMPRESSION_TYPE=gzip THEOS_PLATFORM_DEB_COMPRESSION_LEVEL=9 THEOS_PACKAGE_FORMAT=deb
           sed -i '' 's/^Version:.*/Version: 1.8.2/' control
           printf '#define GP_DOCKPAGER_VERSION @"1.8.2"\n' > Sources/GUsingDockPagerVersion.h
           sed -i '' 's/CFBundleShortVersionString<\/key><string>1.0.0/CFBundleShortVersionString<\/key><string>1.8.2/' GUsingDockPagerPrefs/Resources/Info.plist
@@ -32,6 +32,7 @@ jobs:
           sh ./build.sh rootless roothide
           DEB=$(ls packages/*_iphoneos-arm64e.deb | head -1)
           test -n "$DEB"
+          test "$(ar t "$DEB" | tr "\n" " ")" = "debian-binary control.tar.gz data.tar.gz "
           dpkg-deb -I "$DEB"
           dpkg-deb -c "$DEB"
           dpkg-deb -f "$DEB" Package Version Architecture Depends Installed-Size
@@ -40,7 +41,7 @@ jobs:
           BIN=verify/unpack/Library/MobileSubstrate/DynamicLibraries/GUsingDockPager.dylib
           test -f "$BIN"
           xcrun lipo -info "$BIN"
-          xcrun lipo "$BIN" -verify_arch arm64e
+          xcrun lipo -verify_arch arm64e "$BIN"
           if strings "$BIN" | grep -E 'becomeFirstResponder|resignFirstResponder|canBecomeFirstResponder'; then exit 1; fi
           shasum -a 256 "$DEB" "$BIN" | tee verify/out/SHA256.txt
           cp "$DEB" "$BIN" verify/out/
