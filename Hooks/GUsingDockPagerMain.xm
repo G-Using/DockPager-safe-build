@@ -1667,10 +1667,63 @@ static void gusing_dockpager_applyNowNotification(CFNotificationCenterRef center
 
 %end
 
+// 参考 MultiPageDock：把系统 Drop 生命周期作为拖动真值来源。
+// 不替换 UIKit/Responder 基类方法，仅在 SpringBoard 拖放 delegate 上观测会话，
+// 用 session.locationInView: 驱动原生 Dock 边缘翻页，并在 exit/end 明确清理。
+%group GUsingDockPagerDropWatcher
+%hook SBIconListViewDraggingDestinationDelegate
+
+- (id)dropInteraction:(id)interaction sessionDidUpdate:(id)session {
+    id proposal = %orig;
+    // 从会话所在的 delegate 读取列表，避免每次 update 扫整个 SpringBoard window 树。
+    UIView *listView = nil;
+    id candidate = gusing_dockpager_send(self, @"iconListView");
+    if ([candidate isKindOfClass:[UIView class]]) listView = candidate;
+    if (!listView) {
+        id dock = gusing_dockpager_lastDockView ?: gusing_dockpager_findDockContainer();
+        if (dock) listView = gusing_dockpager_findIconListView(dock);
+    }
+    if (!listView) {
+        id sourceList = gusing_dockpager_send(self, @"_iconListView");
+        if ([sourceList isKindOfClass:[UIView class]]) listView = sourceList;
+    }
+    if (!listView) return proposal;
+    @try {
+        gusing_dockpager_native_dock_note_drop_session(session);
+        gusing_dockpager_native_dock_note_drop_update(session, listView);
+    } @catch (NSException *exception) {
+        gusing_dockpager_log(@"[DockPager] drop session update 异常 %@: %@", exception.name, exception.reason);
+    }
+    return proposal;
+}
+
+- (void)dropInteraction:(id)interaction sessionDidExit:(id)session {
+    @try {
+        gusing_dockpager_native_dock_note_drop_exit(session);
+    } @catch (__unused NSException *exception) {
+    }
+    %orig;
+}
+
+- (void)dropInteraction:(id)interaction sessionDidEnd:(id)session {
+    @try {
+        gusing_dockpager_native_dock_note_drop_end(session);
+    } @catch (__unused NSException *exception) {
+    }
+    %orig;
+}
+
+%end
+
+%end
+
 %ctor {
     @autoreleasepool {
         // 用了 %group 之后，未分组的 hook 要显式初始化，否则它们不会被装上。
         %init(_ungrouped);
+        if (objc_getClass("SBIconListViewDraggingDestinationDelegate")) {
+            %init(GUsingDockPagerDropWatcher);
+        }
         // 在系统读取 IconState 之前给足容量，而不是等 Dock 视图出现才放宽。
         // 否则恢复持久化 Dock 时仍按4格接收，超出的图标会被系统放回桌面。
         //
