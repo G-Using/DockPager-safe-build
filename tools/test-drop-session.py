@@ -14,7 +14,7 @@ checks = {
     'drop session participates in layout offset guard': src.count('GP_dropSessionActive()') >= 3,
     'cleanup invalidates edge timer': '[GP_dropEdgeTimer invalidate]' in src and 'GP_dropSessionLive = NO' in src,
     'session exit preserves active paging result': 'sessionDidExit 常表示拖拽图标暂时离开 Dock' in src,
-    'session end finishes drag before clearing state': 'if (shouldFinish) GP_finishDragSession();\n    GP_clearDropSession(session);' in src,
+    'session end defers finish until settling completes': 'GP_dropSessionEnded = YES;' in src and 'GP_pollEndedDropSession(token, 0);' in src,
 }
 for name, ok in checks.items():
     print(('PASS' if ok else 'FAIL') + ': ' + name)
