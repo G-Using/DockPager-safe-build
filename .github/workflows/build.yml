@@ -37,10 +37,19 @@ jobs:
           DEB=$(ls packages/*_iphoneos-arm64e.deb | head -1)
           test -n "$DEB"
           test "$(ar t "$DEB" | tr "\n" " ")" = "debian-binary control.tar.gz data.tar.lzma "
+          mkdir -p verify/unpack verify/out
+          # 生成设备验包器要求的标准 gzip deb：保留同一 control 与 data 内容，仅换归档压缩格式。
+          WORK="$RUNNER_TEMP/deb-gzip"
+          mkdir -p "$WORK/DEBIAN"
+          dpkg-deb -e "$DEB" "$WORK/DEBIAN"
+          dpkg-deb -x "$DEB" "$WORK"
+          GZIP_DEB="verify/out/$(basename "$DEB")"
+          dpkg-deb --build --root-owner-group -Zgzip -z9 "$WORK" "$GZIP_DEB"
+          DEB="$GZIP_DEB"
+          test "$(ar t "$DEB" | tr "\n" " ")" = "debian-binary control.tar.gz data.tar.gz "
           dpkg-deb -I "$DEB"
           dpkg-deb -c "$DEB"
           dpkg-deb -f "$DEB" Package Version Architecture Depends Installed-Size
-          mkdir -p verify/unpack verify/out
           dpkg-deb -x "$DEB" verify/unpack
           BIN=verify/unpack/Library/MobileSubstrate/DynamicLibraries/GUsingDockPager.dylib
           test -f "$BIN"
@@ -48,7 +57,7 @@ jobs:
           xcrun lipo "$BIN" -verify_arch arm64e
           if strings "$BIN" | grep -E 'becomeFirstResponder|resignFirstResponder|canBecomeFirstResponder'; then exit 1; fi
           shasum -a 256 "$DEB" "$BIN" | tee verify/out/SHA256.txt
-          cp "$DEB" "$BIN" verify/out/
+          cp "$BIN" verify/out/
       - uses: actions/upload-artifact@v4
         with:
           name: DockPager-${{ steps.version.outputs.value }}-roothide-arm64e
