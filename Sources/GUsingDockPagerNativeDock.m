@@ -190,6 +190,14 @@ static __weak UIView *GP_dragSourceView = nil;   // 被拖起来的那个图标�
 static id          GP_dragSessionObject = nil;
 static id          GP_dropSessionObject = nil;   // 列表那侧的落点会话：手指每动一下就有新坐标
 static CGFloat     GP_dragFingerSession = NAN;   // 会话给出的最近一次手指 x（列表坐标系）
+static NSInteger   GP_dropEdgeDirection = 0;     // -1 左边缘，+1 右边缘，0 无边缘
+static NSTimeInterval GP_dropEdgeSince = 0;      // 进入当前边缘的时间
+static NSTimeInterval GP_dropLastFlipAt = 0;     // 上次自动翻页时刻
+static NSTimer    *GP_dropEdgeTimer = nil;       // 停在边缘时重复翻页，不依赖手指继续移动
+static NSUInteger  GP_dropSessionToken = 0;      // 让旧 session 的延迟翻页任务失效
+static NSTimeInterval GP_dropSessionBeganAt = 0;
+static BOOL        GP_dropSessionLive = NO;       // 由原生 drop delegate 确认 session 生命周期
+static BOOL        GP_dropPagedDuringDrag = NO;  // 松手保留边缘翻页后的页，而非拖动起始页
 // 1.7.71：窗口触摸事件里量到的真实手指位置。这是最贴近「手指在哪」的一条来源 ——
 // 会话可能拿不到、视图中心是原地不动的错值，只有触摸点永远是真的。
 static CGFloat     GP_dragFingerTouch = NAN;
@@ -477,6 +485,7 @@ static BOOL GP_justDropped(void);
 static BOOL GP_dockIsBusyTransition(UIView *listView);
 static BOOL GP_folderIsAnimating(void);
 static BOOL GP_dragSessionActive(void);
+static BOOL GP_dropSessionActive(void);
 static BOOL GP_dockReorderDragActive(void);
 static void GP_pollDragSessionEnd(NSUInteger token);
 static void GP_finishDragSession(void);
@@ -2554,7 +2563,8 @@ static void GP_forceRelayout(UIView *listView) {
         GP_scheduleInsertSettle(listView);
         return;
     }
-    if (GP_dragSessionActive() || GP_anyIconDragging(listView) || GP_panActive) {
+    if (GP_dragSessionActive() || GP_dropSessionActive()
+        || GP_anyIconDragging(listView) || GP_panActive) {
         // drop 当下几何本来就装得下（稳定单页：4→5 不换列数）时，系统会自己把图标
         // 落进第 5 格。这里再记一次重排，松手后 layoutIconsNow 会把刚放下的图标
         // 又摆一遍，和系统落位动画抢坐标 —— 那正是「放进去有一点错位」的来源。
@@ -3685,7 +3695,8 @@ static void GP_applyPagingFrames(UIView *listView, BOOL repositionIcons) {
         // 两头各切一半（IMG_6868 的 7.8s / 13.0s）正是那时候。
         // 祖先缩放不影响列表里的坐标（center 写的是列表自己的坐标系），
         // 所以这两个状态只挡「文件夹缩放」，不挡「Dock 抬起」。
-        BOOL dragLike = GP_dragSessionActive() || GP_justDropped() || GP_inInsertWindow();
+        BOOL dragLike = GP_dragSessionActive() || GP_dropSessionActive()
+            || GP_justDropped() || GP_inInsertWindow();
         BOOL folderLike = gusing_dockpager_folder_is_open() || GP_folderIsAnimating();
         if (!dragLike || folderLike) return;
         busy = NO;
@@ -3726,8 +3737,8 @@ static void GP_applyPagingFrames(UIView *listView, BOOL repositionIcons) {
             // 若把临时上限写回 GP_offsetX，后续系统布局便会把用户拖动前的页偏移
             // 锁在错误位置（iOS 16.5 实测：临时 6 项把 maxOffset 变成 74，随后归零）。
             // 拖动与落位期间保持已保存偏移不变；等最终模型稳定后再按真实数量钳制。
-            BOOL holdDragOffset = GP_dragSessionActive() || GP_dockReorderOngoing()
-                || GP_justDropped() || GP_inInsertWindow();
+            BOOL holdDragOffset = GP_dragSessionActive() || GP_dropSessionActive()
+                || GP_dockReorderOngoing() || GP_justDropped() || GP_inInsertWindow();
             if (!GP_panActive && !holdDragOffset) {
                 CGFloat maxOff = GP_maxOffset(listView);
                 targetX = MAX(0.0, MIN(targetX, maxOff));
@@ -4832,6 +4843,16 @@ static void GP_captureDragSlots(UIView *listView) {
 
 static void GP_clearDragGap(void) {
     GP_dragGapTickerStop();          // 1.7.70：让位驱动必须跟着一起停
+    [GP_dropEdgeTimer invalidate];
+    GP_dropEdgeTimer = nil;
+    GP_dropSessionToken++;
+    GP_dropSessionObject = nil;
+    GP_dropSessionLive = NO;
+    GP_dropSessionBeganAt = 0;
+    GP_dropEdgeDirection = 0;
+    GP_dropEdgeSince = 0;
+    GP_dropLastFlipAt = 0;
+    GP_dropPagedDuringDrag = NO;
     GP_dragSessionObject = nil;      // 1.7.71：强引用，这里必须显式放掉
     GP_dropSessionObject = nil;
     GP_dragFingerSession = NAN;
@@ -6228,6 +6249,20 @@ static BOOL GP_isViewDragging(UIView *view) {
     return dragging;
 }
 
+static BOOL GP_dropSessionActive(void) {
+    if (!GP_dropSessionLive || !GP_dropSessionObject) return NO;
+    NSTimeInterval now = [[NSProcessInfo processInfo] systemUptime];
+    if (GP_dropSessionBeganAt > 0.0 && now - GP_dropSessionBeganAt < 8.5) return YES;
+    [GP_dropEdgeTimer invalidate];
+    GP_dropEdgeTimer = nil;
+    GP_dropSessionObject = nil;
+    GP_dropSessionLive = NO;
+    GP_dropEdgeDirection = 0;
+    GP_dropEdgeSince = 0;
+    GP_dropLastFlipAt = 0;
+    return NO;
+}
+
 static BOOL GP_dragSessionActive(void) {
     if (!GP_dragSession) return NO;
     NSTimeInterval now = [[NSProcessInfo processInfo] systemUptime];
@@ -6323,6 +6358,7 @@ static void GP_finishDragSession(void) {
     UIView *sourceBefore = GP_dragSourceView;   // 强引用一会儿：下面还要读它算落点
     BOOL wasDockInternal = GP_dragDockInternal;
     BOOL wasCompressed = GP_reorderCompressed;
+    BOOL hadDropPaging = GP_dropPagedDuringDrag;
     // 1.7.68：松手这一刻「用户想把它放第几格」。
     // 必须在清状态之前取 —— GP_dragSourceView 一清就再也问不到手指停在哪。
     // 1.7.74：**不在这里重算 want**，改用最后一拍真实看到的空档（GP_dragDropWant）。
@@ -6389,7 +6425,8 @@ static void GP_finishDragSession(void) {
     CGFloat maxNow = (pagesNow > 1) ? ((CGFloat)countNow * pitch - stride) : 0.0;
     if (maxNow < 0.0) maxNow = 0.0;
 
-    CGFloat target = GP_offsetValidBeforeDrag ? GP_offsetBeforeDrag : 0.0;
+    CGFloat target = (hadDropPaging || !GP_offsetValidBeforeDrag)
+        ? (GP_offsetValid ? GP_offsetX : 0.0) : GP_offsetBeforeDrag;
     if (pagesNow <= 1) target = 0.0;
     if (target < 0.0) target = 0.0;
     if (target > maxNow) target = maxNow;
@@ -6481,6 +6518,161 @@ static void GP_pollDragSessionEnd(NSUInteger token) {
 }
 
 // 拖拽开始（Hooks 在 SBIconView 的 dragInteraction:itemsForBeginningSession: 里调用）。
+void gusing_dockpager_native_dock_note_drop_session(id session) {
+    if (!session) return;
+    if (GP_dropSessionObject == session && GP_dropSessionLive) return;
+    GP_dropSessionObject = session;
+    GP_dropSessionLive = YES;
+    GP_dropSessionToken++;
+    GP_dropSessionBeganAt = [[NSProcessInfo processInfo] systemUptime];
+    GP_dropEdgeDirection = 0;
+    GP_dropEdgeSince = 0;
+    GP_dropLastFlipAt = 0;
+    GP_dropPagedDuringDrag = NO;
+}
+
+static CGFloat GP_dropSessionMainCoordinate(id session, UIView *listView) {
+    if (!session || !listView || ![session respondsToSelector:@selector(locationInView:)]) return NAN;
+    CGPoint point = CGPointZero;
+    @try {
+        point = ((CGPoint (*)(id, SEL, id))objc_msgSend)(session, @selector(locationInView:), listView);
+    } @catch (__unused NSException *exception) {
+        return NAN;
+    }
+    if (!isfinite(point.x)) return NAN;
+    return point.x;
+}
+
+static void GP_dropEdgeTick(UIView *listView, NSUInteger token);
+
+static void GP_startDropEdgeTimer(UIView *listView, NSUInteger token) {
+    [GP_dropEdgeTimer invalidate];
+    GP_dropEdgeTimer = nil;
+    __weak UIView *weakList = listView;
+    GP_dropEdgeTimer = [NSTimer timerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
+        UIView *list = weakList;
+        if (!list || token != GP_dropSessionToken || !GP_dropSessionLive || !GP_dropSessionObject) {
+            [timer invalidate];
+            if (GP_dropEdgeTimer == timer) GP_dropEdgeTimer = nil;
+            return;
+        }
+        GP_dropEdgeTick(list, token);
+    }];
+    if (GP_dropEdgeTimer) [[NSRunLoop mainRunLoop] addTimer:GP_dropEdgeTimer forMode:NSRunLoopCommonModes];
+}
+
+static void GP_dropEdgeTick(UIView *listView, NSUInteger token) {
+    if (token != GP_dropSessionToken || !GP_dropSessionLive || !GP_dropSessionObject
+        || !GP_takeover || !GP_pagingOn || !listView || GP_panActive) return;
+    UIView *host = GP_dockView ?: listView;
+    CGFloat coord = GP_dropSessionMainCoordinate(GP_dropSessionObject, host);
+    if (!isfinite(coord)) return;
+    // session 坐标读取到 Dock 宿主本地坐标系，drag preview 与 slot 排列共用当前可视窗口。
+    CGFloat visible = host.bounds.size.width;
+    CGFloat extent = GP_pageStride(listView);
+    if (visible > 80.0 && visible < extent - 8.0) extent = visible;
+    if (visible <= 80.0) visible = extent;
+    if (extent <= 80.0 || visible <= 80.0) return;
+    // 与参考插件相同：位置在 clip 区边缘 18% 内时启动延迟翻页，离开时清 timer 状态。
+    CGFloat edgeBand = MAX(28.0, MIN(64.0, visible * 0.18));
+    NSInteger direction = 0;
+    if (coord >= 0.0 && coord <= edgeBand) direction = -1;
+    else if (coord <= visible && coord >= visible - edgeBand) direction = 1;
+    NSTimeInterval now = [[NSProcessInfo processInfo] systemUptime];
+    if (direction == 0) {
+        [GP_dropEdgeTimer invalidate];
+        GP_dropEdgeTimer = nil;
+        GP_dropEdgeDirection = 0;
+        GP_dropEdgeSince = 0;
+        GP_dropLastFlipAt = 0;
+        return;
+    }
+    if (direction != GP_dropEdgeDirection) {
+        GP_dropEdgeDirection = direction;
+        GP_dropEdgeSince = now;
+        GP_dropLastFlipAt = 0;
+        GP_startDropEdgeTimer(listView, token);
+        return;
+    }
+    GP_dropEdgeDirection = direction;
+    // Apple drag session 的位置查询通常在 delegate update 时刷新；定时器只做一次新鲜采样，
+    // 仍以系统 session 坐标为准，不自行移动拖动预览或模拟触摸。
+    if (!GP_dropEdgeTimer) GP_startDropEdgeTimer(listView, token);
+    if (now - GP_dropEdgeSince < 0.35) return;
+    if (GP_dropLastFlipAt > 0.0 && now - GP_dropLastFlipAt < 0.72) return;
+    CGFloat maxOffset = GP_maxOffset(listView);
+    CGFloat current = GP_offsetValid ? GP_offsetX : listView.bounds.origin.x;
+    CGFloat target = MAX(0.0, MIN(maxOffset, current + direction * extent));
+    if (fabs(target - current) < 0.5) {
+        GP_dropEdgeDirection = 0;
+        return;
+    }
+    GP_dropLastFlipAt = now;
+    GP_dropPagedDuringDrag = YES;
+    GP_offsetX = target;
+    GP_offsetValid = YES;
+    GP_page = extent > 1.0 ? (NSUInteger)llround(target / extent) : 0;
+    GP_setOffset(listView, target);
+    GP_dragFingerTouch = NAN;
+    GP_dragFingerSession = NAN;
+    // 当前页窗口已换，稳定图标按原生 metrics 对齐到视口；拖动源视图仍交给 UIKit。
+    GP_applyPagingFrames(listView, YES);
+    gusing_dockpager_diag_event(@"原生拖拽边缘翻页：方向 %ld / 偏移 %.1f / 坐标 %.1f",
+                                 (long)direction, target, coord);
+}
+
+void gusing_dockpager_native_dock_note_drop_update(id session, UIView *listView) {
+    if (!session || !listView || listView != GP_dockListView || !GP_takeover) return;
+    if (GP_dropSessionObject != session) gusing_dockpager_native_dock_note_drop_session(session);
+    GP_dropSessionLive = YES;
+    GP_dropEdgeSince = GP_dropEdgeSince > 0.0 ? GP_dropEdgeSince : [[NSProcessInfo processInfo] systemUptime];
+    CGFloat hostX = GP_dropSessionMainCoordinate(session, GP_dockView ?: listView);
+    if (isfinite(hostX)) {
+        CGFloat listX = hostX + (GP_offsetValid ? GP_offsetX : 0.0);
+        GP_dragFingerSession = listX;
+        GP_dragFingerAccepted = listX;
+        GP_dragFingerAcceptedAt = [[NSProcessInfo processInfo] systemUptime];
+        GP_dragFingerFrozen = NO;
+        GP_dragLiveX = listX;
+    }
+    NSUInteger token = GP_dropSessionToken;
+    GP_dropEdgeTick(listView, token);
+}
+
+static void GP_clearDropSession(id session) {
+    if (session && GP_dropSessionObject && session != GP_dropSessionObject) return;
+    GP_dropSessionToken++;
+    [GP_dropEdgeTimer invalidate];
+    GP_dropEdgeTimer = nil;
+    GP_dropSessionObject = nil;
+    GP_dropSessionLive = NO;
+    GP_dropSessionBeganAt = 0;
+    GP_dropPagedDuringDrag = NO;
+    GP_dropEdgeDirection = 0;
+    GP_dropEdgeSince = 0;
+    GP_dropLastFlipAt = 0;
+}
+
+void gusing_dockpager_native_dock_note_drop_exit(id session) {
+    // sessionDidExit 常表示拖拽图标暂时离开 Dock，并不代表整次 drag 已结束。
+    // 先停边缘计时器，但保留 session/finger/分页状态，重新进入时同一 session 可继续。
+    if (session && GP_dropSessionObject && session != GP_dropSessionObject) return;
+    [GP_dropEdgeTimer invalidate];
+    GP_dropEdgeTimer = nil;
+    GP_dropEdgeDirection = 0;
+    GP_dropEdgeSince = 0;
+    GP_dropLastFlipAt = 0;
+}
+
+void gusing_dockpager_native_dock_note_drop_end(id session) {
+    // 用 sessionEnded 同步系统尚未更新 isDragging 时的最后一拍状态；
+    // 先完成拖动一次提交，再撤销 watcher。随后 GP_clearDragGap 会统一清 timer。
+    BOOL shouldFinish = GP_dragSession && GP_dragSourceView
+        && (session == GP_dropSessionObject || !GP_isViewDragging(GP_dragSourceView));
+    if (shouldFinish) GP_finishDragSession();
+    GP_clearDropSession(session);
+}
+
 void gusing_dockpager_native_dock_note_drag_session(id session) {
     GP_dragSessionObject = session;
     // 1.7.71：当场验一次「这个会话到底会不会回答问题」。
@@ -6498,15 +6690,6 @@ void gusing_dockpager_native_dock_note_drag_session(id session) {
     // 会话对象刚好在这一刻到手：如果这次是 Dock 内排序，把手位置量准的时钟立刻挂上，
     // 不用等列表下一次 layout。
     if (GP_dragDockInternal) GP_dragGapTickerStart();
-}
-
-// 1.7.71：落点会话（列表那侧 UIDropInteraction 的 sessionDidUpdate:）。
-//
-// 手指每动一下系统都会来问一次「这一下落在哪一格」，带回的 session 上就有 locationInView:，
-// 比拖拽会话更贴近「系统判格的那一刻」。两边都留着，谁先给有限值就用谁。
-void gusing_dockpager_native_dock_note_drop_session(id session) {
-    if (!session) return;
-    GP_dropSessionObject = session;
 }
 
 void gusing_dockpager_native_dock_note_drag_source(UIView *source) {
