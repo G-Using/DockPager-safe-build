@@ -137,6 +137,7 @@ static CGFloat    GP_visualScreenW = 0;   // 采用 GP_visualWidth 那一刻的�
 static NSUInteger GP_pageCount     = 1;
 static BOOL       GP_pagingActive  = NO;  // 是否还残留着 1.5.1 的翻页容器
 static __unsafe_unretained UIView *GP_dockListView = nil;         // Dock 的图标列表视图（只用于认人）
+static __weak UIView *GP_dockHostView = nil;                      // 列表所属 Dock 容器（drop session 坐标基准）
 static id GP_dockConfiguration = nil;  // Dock 那份布局配置（只用来认人）
 
 // ---- 1.7.0：Dock 左右滑动翻页 ----------------------------------------------
@@ -2362,6 +2363,7 @@ static void GP_removeScroll(UIView *dockView, UIView *listView) {
 }
 
 NSUInteger gusing_dockpager_native_dock_apply_paging(UIView *dockView) {
+    if (dockView) GP_dockHostView = dockView;
     // 1.5.2：翻页容器**停用**，这个函数只做「把已经装上去的容器拆干净」。
     //
     // 1.5.1 的翻页是「把 SBDockIconListView 塞进一个 pagingEnabled 的 UIScrollView」。
@@ -6564,7 +6566,7 @@ static void GP_startDropEdgeTimer(UIView *listView, NSUInteger token) {
 static void GP_dropEdgeTick(UIView *listView, NSUInteger token) {
     if (token != GP_dropSessionToken || !GP_dropSessionLive || !GP_dropSessionObject
         || !GP_takeover || !GP_pagingOn || !listView || GP_panActive) return;
-    UIView *host = GP_dockView ?: listView;
+    UIView *host = GP_dockHostView ?: listView;
     CGFloat coord = GP_dropSessionMainCoordinate(GP_dropSessionObject, host);
     if (!isfinite(coord)) return;
     // session 坐标读取到 Dock 宿主本地坐标系，drag preview 与 slot 排列共用当前可视窗口。
@@ -6626,7 +6628,7 @@ void gusing_dockpager_native_dock_note_drop_update(id session, UIView *listView)
     if (GP_dropSessionObject != session) gusing_dockpager_native_dock_note_drop_session(session);
     GP_dropSessionLive = YES;
     GP_dropEdgeSince = GP_dropEdgeSince > 0.0 ? GP_dropEdgeSince : [[NSProcessInfo processInfo] systemUptime];
-    CGFloat hostX = GP_dropSessionMainCoordinate(session, GP_dockView ?: listView);
+    CGFloat hostX = GP_dropSessionMainCoordinate(session, GP_dockHostView ?: listView);
     if (isfinite(hostX)) {
         CGFloat listX = hostX + (GP_offsetValid ? GP_offsetX : 0.0);
         GP_dragFingerSession = listX;
