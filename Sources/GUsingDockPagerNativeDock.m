@@ -3721,14 +3721,23 @@ static void GP_applyPagingFrames(UIView *listView, BOOL repositionIcons) {
             // 1.7.37：平移模式只把偏移钳进内容范围，不对齐整页。
             // 系统自己那趟布局会把 offset 归零，这里写回我们记住的位置；
             // 任意格位置都是合法落点 —— 这正是 1.7.27 的平移手感。
-            if (!GP_panActive) {
+            // Dock 内原生拖拽时，icons 数组会短暂包含/移除占位项。
+            // GP_maxOffset 直接按这一帧的数组个数计算，可能瞬间缩小一整格；
+            // 若把临时上限写回 GP_offsetX，后续系统布局便会把用户拖动前的页偏移
+            // 锁在错误位置（iOS 16.5 实测：临时 6 项把 maxOffset 变成 74，随后归零）。
+            // 拖动与落位期间保持已保存偏移不变；等最终模型稳定后再按真实数量钳制。
+            BOOL holdDragOffset = GP_dragSessionActive() || GP_dockReorderOngoing()
+                || GP_justDropped() || GP_inInsertWindow();
+            if (!GP_panActive && !holdDragOffset) {
                 CGFloat maxOff = GP_maxOffset(listView);
                 targetX = MAX(0.0, MIN(targetX, maxOff));
                 GP_page = (width > 1.0) ? (NSUInteger)llround(targetX / width) : 0;
             }
-            if (!busy && !landing) GP_setOffset(listView, targetX);
-            GP_offsetX = targetX;
-            GP_offsetValid = YES;
+            if (!busy && !landing && !holdDragOffset) GP_setOffset(listView, targetX);
+            if (!holdDragOffset) {
+                GP_offsetX = targetX;
+                GP_offsetValid = YES;
+            }
         }
 
         // 仅显式重排后校正水平方向；普通滑动绝不改图标视图。
