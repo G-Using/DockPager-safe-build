@@ -5,12 +5,12 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-13
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: '15.4'
+          xcode-version: '16.4'
       - name: Install Theos and package tools
         run: |
           brew install ldid dpkg xz
@@ -32,7 +32,7 @@ jobs:
           sh ./build.sh rootless roothide
           DEB=$(ls packages/*_iphoneos-arm64e.deb | head -1)
           test -n "$DEB"
-          test "$(ar t "$DEB" | tr "\n" " ")" = "debian-binary control.tar.gz data.tar.gz "
+          test "$(ar t "$DEB" | tr "\n" " ")" = "debian-binary control.tar.gz data.tar.lzma "
           dpkg-deb -I "$DEB"
           dpkg-deb -c "$DEB"
           dpkg-deb -f "$DEB" Package Version Architecture Depends Installed-Size
@@ -41,7 +41,7 @@ jobs:
           BIN=verify/unpack/Library/MobileSubstrate/DynamicLibraries/GUsingDockPager.dylib
           test -f "$BIN"
           xcrun lipo -info "$BIN"
-          xcrun lipo -verify_arch arm64e "$BIN"
+          xcrun lipo "$BIN" -verify_arch arm64e
           if strings "$BIN" | grep -E 'becomeFirstResponder|resignFirstResponder|canBecomeFirstResponder'; then exit 1; fi
           shasum -a 256 "$DEB" "$BIN" | tee verify/out/SHA256.txt
           cp "$DEB" "$BIN" verify/out/
