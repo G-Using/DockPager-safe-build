@@ -87,6 +87,13 @@ void gusing_dockpager_native_dock_note_drag_source(UIView *source);
 // 用户看到的就是空档开在隔壁、拎起来的图标压在第二个图标身上。
 void gusing_dockpager_native_dock_note_drag_session(id session);
 
+// SpringBoard 原生 Drop session 生命周期。只观测 Dock 内的 drop session；
+// update 用 locationInView: 更新 Dock 页状态并在边缘停留时自动翻页。
+void gusing_dockpager_native_dock_note_drop_session(id session);
+void gusing_dockpager_native_dock_note_drop_update(id session, UIView *listView);
+void gusing_dockpager_native_dock_note_drop_exit(id session);
+void gusing_dockpager_native_dock_note_drop_end(id session);
+
 // 最近一次重排的布局诊断（「类名 · N 列 · 图标 xx · 视图 n 个」），
 // 面板底部会显示 —— 用户截图就能确认列数和图标尺寸对不对，不用连电脑看日志。
 NSString *gusing_dockpager_native_dock_layoutDiag(void);
