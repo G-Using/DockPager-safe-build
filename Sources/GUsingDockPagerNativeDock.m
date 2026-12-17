@@ -491,6 +491,7 @@ static BOOL GP_dragSessionActive(void);
 static BOOL GP_dropSessionActive(void);
 static BOOL GP_dockReorderDragActive(void);
 static void GP_pollEndedDropSession(NSUInteger token, NSUInteger attempt);
+static void GP_clearDropSession(id session);
 static void GP_pollDragSessionEnd(NSUInteger token);
 static void GP_finishDragSession(void);
 static void GP_stopScroll(void);
