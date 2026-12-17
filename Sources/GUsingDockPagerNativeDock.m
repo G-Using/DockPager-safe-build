@@ -197,6 +197,8 @@ static NSTimeInterval GP_dropLastFlipAt = 0;     // 上次自动翻页时刻
 static NSTimer    *GP_dropEdgeTimer = nil;       // 停在边缘时重复翻页，不依赖手指继续移动
 static NSUInteger  GP_dropSessionToken = 0;      // 让旧 session 的延迟翻页任务失效
 static NSTimeInterval GP_dropSessionBeganAt = 0;
+static NSTimeInterval GP_dropSessionEndedAt = 0;
+static BOOL        GP_dropSessionEnded = NO;
 static BOOL        GP_dropSessionLive = NO;       // 由原生 drop delegate 确认 session 生命周期
 static BOOL        GP_dropPagedDuringDrag = NO;  // 松手保留边缘翻页后的页，而非拖动起始页
 // 1.7.71：窗口触摸事件里量到的真实手指位置。这是最贴近「手指在哪」的一条来源 ——
@@ -488,6 +490,7 @@ static BOOL GP_folderIsAnimating(void);
 static BOOL GP_dragSessionActive(void);
 static BOOL GP_dropSessionActive(void);
 static BOOL GP_dockReorderDragActive(void);
+static void GP_pollEndedDropSession(NSUInteger token, NSUInteger attempt);
 static void GP_pollDragSessionEnd(NSUInteger token);
 static void GP_finishDragSession(void);
 static void GP_stopScroll(void);
@@ -6254,7 +6257,8 @@ static BOOL GP_isViewDragging(UIView *view) {
 static BOOL GP_dropSessionActive(void) {
     if (!GP_dropSessionLive || !GP_dropSessionObject) return NO;
     NSTimeInterval now = [[NSProcessInfo processInfo] systemUptime];
-    if (GP_dropSessionBeganAt > 0.0 && now - GP_dropSessionBeganAt < 8.5) return YES;
+    if (!GP_dropSessionEnded && GP_dropSessionBeganAt > 0.0
+        && now - GP_dropSessionBeganAt < 8.5) return YES;
     [GP_dropEdgeTimer invalidate];
     GP_dropEdgeTimer = nil;
     GP_dropSessionObject = nil;
@@ -6357,6 +6361,20 @@ static void GP_restoreDragOffset(UIView *listView, CGFloat target, NSUInteger to
 // 再按拖入后的新内容边界钳一下，绝不主动换页。
 static void GP_finishDragSession(void) {
     BOOL was = GP_dragSession;
+    // sessionDidEnd 后会话位置可能已经回到起点，但图标尚有落位 spring。
+    // 结束时冻结最后一拍已接受的手指位置，避免后续 ticker 从旧 UIDragSession
+    // 读回源格，让位目标来回翻转，松手看起来像「弹回一下」。
+    if (isfinite(GP_dragFingerAccepted)) {
+        GP_dragFingerSession = GP_dragFingerAccepted;
+        GP_dragFingerFrozen = YES;
+    }
+    [GP_dropEdgeTimer invalidate];
+    GP_dropEdgeTimer = nil;
+    GP_dropSessionLive = NO;
+    GP_dropSessionObject = nil;
+    GP_dropEdgeDirection = 0;
+    GP_dropEdgeSince = 0;
+    GP_dropLastFlipAt = 0;
     UIView *sourceBefore = GP_dragSourceView;   // 强引用一会儿：下面还要读它算落点
     BOOL wasDockInternal = GP_dragDockInternal;
     BOOL wasCompressed = GP_reorderCompressed;
@@ -6500,6 +6518,28 @@ static void GP_finishDragSession(void) {
     });
 }
 
+static void GP_pollEndedDropSession(NSUInteger token, NSUInteger attempt) {
+    if (token != GP_dropSessionToken || !GP_dropSessionEnded) return;
+    UIView *list = GP_dockListView;
+    BOOL sourceDragging = GP_isViewDragging(GP_dragSourceView);
+    BOOL iconMoving = list && GP_anyIconBeingMoved(list);
+    BOOL ancestorAnimating = list && GP_hasAnimatingAncestor(list);
+    BOOL settling = (GP_dragSession && sourceDragging) || iconMoving || ancestorAnimating;
+    NSTimeInterval now = [[NSProcessInfo processInfo] systemUptime];
+    // 等 SpringBoard 的落位 spring 完全结束；最长约 1.6s，避免任何坐标校正插进系统动画。
+    if (settling && attempt < 20 && now - GP_dropSessionEndedAt < 1.6) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            GP_pollEndedDropSession(token, attempt + 1);
+        });
+        return;
+    }
+    BOOL shouldFinish = GP_dragSession && GP_dragSourceView
+        && (!GP_isViewDragging(GP_dragSourceView) || attempt >= 20);
+    if (shouldFinish) GP_finishDragSession();
+    GP_clearDropSession(nil);
+}
+
 static void GP_pollDragSessionEnd(NSUInteger token) {
     if (token != GP_dragSessionToken || !GP_dragSession) return;
     NSTimeInterval now = [[NSProcessInfo processInfo] systemUptime];
@@ -6527,6 +6567,8 @@ void gusing_dockpager_native_dock_note_drop_session(id session) {
     GP_dropSessionLive = YES;
     GP_dropSessionToken++;
     GP_dropSessionBeganAt = [[NSProcessInfo processInfo] systemUptime];
+    GP_dropSessionEndedAt = 0;
+    GP_dropSessionEnded = NO;
     GP_dropEdgeDirection = 0;
     GP_dropEdgeSince = 0;
     GP_dropLastFlipAt = 0;
@@ -6649,6 +6691,8 @@ static void GP_clearDropSession(id session) {
     GP_dropSessionObject = nil;
     GP_dropSessionLive = NO;
     GP_dropSessionBeganAt = 0;
+    GP_dropSessionEndedAt = 0;
+    GP_dropSessionEnded = NO;
     GP_dropPagedDuringDrag = NO;
     GP_dropEdgeDirection = 0;
     GP_dropEdgeSince = 0;
@@ -6667,12 +6711,26 @@ void gusing_dockpager_native_dock_note_drop_exit(id session) {
 }
 
 void gusing_dockpager_native_dock_note_drop_end(id session) {
-    // 用 sessionEnded 同步系统尚未更新 isDragging 时的最后一拍状态；
-    // 先完成拖动一次提交，再撤销 watcher。随后 GP_clearDragGap 会统一清 timer。
-    BOOL shouldFinish = GP_dragSession && GP_dragSourceView
-        && (session == GP_dropSessionObject || !GP_isViewDragging(GP_dragSourceView));
-    if (shouldFinish) GP_finishDragSession();
-    GP_clearDropSession(session);
+    if (session && GP_dropSessionObject && session != GP_dropSessionObject) return;
+    // Drop end 只代表系统接受了 drop，不等于 spring 落位动画已完成。
+    // 这里停边缘翻页并冻结坐标来源，等源视图/isDragging、图标动画和布局都稳定后
+    // 再走唯一的 GP_finishDragSession，避免在原生 animation 中途二次校正产生回弹。
+    [GP_dropEdgeTimer invalidate];
+    GP_dropEdgeTimer = nil;
+    GP_dropEdgeDirection = 0;
+    GP_dropEdgeSince = 0;
+    GP_dropLastFlipAt = 0;
+    GP_dropSessionEnded = YES;
+    GP_dropSessionEndedAt = [[NSProcessInfo processInfo] systemUptime];
+    if (isfinite(GP_dragFingerAccepted)) {
+        GP_dragFingerSession = GP_dragFingerAccepted;
+        GP_dragFingerFrozen = YES;
+    }
+    NSUInteger token = GP_dropSessionToken;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        GP_pollEndedDropSession(token, 0);
+    });
 }
 
 void gusing_dockpager_native_dock_note_drag_session(id session) {
