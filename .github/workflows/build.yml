@@ -11,6 +11,9 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: '16.4'
+      - name: Read package version
+        id: version
+        run: echo "value=$(awk '/^Version:/ {print $2; exit}' control)" >> "$GITHUB_OUTPUT"
       - name: Install Theos and package tools
         run: |
           brew install ldid dpkg xz
@@ -25,10 +28,11 @@ jobs:
         run: |
           set -euo pipefail
           export THEOS="$HOME/theos" THEOS_PACKAGE_SCHEME=rootless NO_BUMP=1 THEOS_PLATFORM_DEB_COMPRESSION_TYPE=gzip THEOS_PLATFORM_DEB_COMPRESSION_LEVEL=9 THEOS_PACKAGE_FORMAT=deb
-          sed -i '' 's/^Version:.*/Version: 1.8.2/' control
-          printf '#define GP_DOCKPAGER_VERSION @"1.8.2"\n' > Sources/GUsingDockPagerVersion.h
-          sed -i '' 's/CFBundleShortVersionString<\/key><string>1.0.0/CFBundleShortVersionString<\/key><string>1.8.2/' GUsingDockPagerPrefs/Resources/Info.plist
-          sed -i '' 's/CFBundleVersion<\/key><string>1.0.0/CFBundleVersion<\/key><string>1.8.2/' GUsingDockPagerPrefs/Resources/Info.plist
+          VERSION=$(awk '/^Version:/ {print $2; exit}' control)
+          test -n "$VERSION"
+          printf '#define GP_DOCKPAGER_VERSION @"%s"\n' "$VERSION" > Sources/GUsingDockPagerVersion.h
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" GUsingDockPagerPrefs/Resources/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" GUsingDockPagerPrefs/Resources/Info.plist
           sh ./build.sh rootless roothide
           DEB=$(ls packages/*_iphoneos-arm64e.deb | head -1)
           test -n "$DEB"
@@ -47,6 +51,6 @@ jobs:
           cp "$DEB" "$BIN" verify/out/
       - uses: actions/upload-artifact@v4
         with:
-          name: DockPager-1.8.2-roothide-arm64e
+          name: DockPager-${{ steps.version.outputs.value }}-roothide-arm64e
           path: verify/out/*
           if-no-files-found: error
