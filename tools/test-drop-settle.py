@@ -20,6 +20,7 @@ B. 落位「时序」—— 只表演一次，且不能有「停一下再挪」�
    1.7.81：t=0.18 接住系统动画的尾巴（BeginFromCurrentState）滑一次，t=0.50 静默校核。
 """
 import sys
+from pathlib import Path
 
 PITCH = 74.0
 LIST_W = 430.0
@@ -270,10 +271,38 @@ def main():
     b = run_b()
     c = run_c()
     d = run_d()
-    ok = a and b and c and d
+    # E. 跨页拖动期间保留 offset，避免临时图标数把页钳回去。
+    src = Path(__file__).parents[1] / 'Sources/GUsingDockPagerNativeDock.m'
+    text = src.read_text()
+    start = text.index('BOOL holdDragOffset = GP_dragSessionActive()')
+    end = text.index('if (!holdDragOffset) {\n                GP_offsetX = targetX;', start)
+    block = text[start:end]
+    e = all(s in block for s in (
+        'GP_dragSessionActive()', 'GP_dockReorderOngoing()',
+        'GP_justDropped()', 'GP_inInsertWindow()',
+        'if (!GP_panActive && !holdDragOffset)',
+        'if (!busy && !landing && !holdDragOffset) GP_setOffset',
+        'GP_maxOffset(listView)'))
+    print("\n== E. 拖动期间 offset 稳定性 ==\n  防止临时图标数缩小页偏移：%s" % ("通过" if e else "失败"))
+    ok = a and b and c and d and e
     print("\n结果：%s" % ("全部通过" if ok else "有失败项"))
     return 0 if ok else 1
 
 
 if __name__ == "__main__":
     sys.exit(main())
+
+# E. 跨页拖动时，临时 icons 数不能钳掉已保存页偏移
+from pathlib import Path
+src = Path(__file__).parents[1] / 'Sources/GUsingDockPagerNativeDock.m'
+text = src.read_text()
+start = text.index('BOOL holdDragOffset = GP_dragSessionActive()')
+end = text.index('if (!holdDragOffset) {\n                GP_offsetX = targetX;', start)
+block = text[start:end]
+assert 'GP_dragSessionActive()' in block
+assert 'GP_dockReorderOngoing()' in block
+assert 'GP_justDropped()' in block and 'GP_inInsertWindow()' in block
+assert 'if (!GP_panActive && !holdDragOffset)' in block
+assert 'if (!busy && !landing && !holdDragOffset) GP_setOffset' in block
+assert 'GP_maxOffset(listView)' in block
+print('\n== E. 拖动期间 offset 稳定性 ==\n  防止临时图标数缩小页偏移：通过')
