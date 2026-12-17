@@ -1721,7 +1721,8 @@ static void gusing_dockpager_applyNowNotification(CFNotificationCenterRef center
     @autoreleasepool {
         // 用了 %group 之后，未分组的 hook 要显式初始化，否则它们不会被装上。
         %init(_ungrouped);
-        if (objc_getClass("SBIconListViewDraggingDestinationDelegate")) {
+        if (objc_getClass("SBIconListViewDraggingDestinationDelegate")
+            && objc_getClass("SBIconListViewDraggingDestination")) {
             %init(GUsingDockPagerDropWatcher);
         }
         // 在系统读取 IconState 之前给足容量，而不是等 Dock 视图出现才放宽。
